@@ -59,8 +59,31 @@ sudo ufw allow 22/tcp 2>/dev/null || true
 sudo ufw allow 2785/tcp 2>/dev/null || true
 sudo ufw --force enable 2>/dev/null || true
 
-sleep 10
-sudo docker ps | grep openwa
+# Use the image's readiness check instead of matching a container name.
+wait_for_openwa() {
+  local deadline=$((SECONDS + 180)) state
+  while (( SECONDS < deadline )); do
+    if ! state=$(sudo docker inspect --type container \
+      --format '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' openwa); then
+      echo "Could not inspect the OpenWA container." >&2
+      return 1
+    fi
+    case "$state" in
+      running:healthy) return 0 ;;
+      running:starting|running:unhealthy|restarting:*) sleep 3 ;;
+      *)
+        echo "Unexpected OpenWA state: $state" >&2
+        return 1 ;;
+    esac
+  done
+  echo "OpenWA did not become healthy within 180 seconds (last state: $state)." >&2
+  return 1
+}
+
+if ! wait_for_openwa; then
+  echo "Check startup logs with: sudo docker logs --tail 50 openwa" >&2
+  exit 1
+fi
 
 echo ""
 echo "=============================================="
